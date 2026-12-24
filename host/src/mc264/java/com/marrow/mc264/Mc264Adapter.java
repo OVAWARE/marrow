@@ -62,6 +62,8 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
     private volatile boolean marrowScreenOpen;
     private int lastFbWidth;
     private int lastFbHeight;
+    private int mouseButtons;
+    private boolean overlayMouseCaptured;
 
     public Mc264Adapter(HostCoreRuntime runtime) {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
@@ -159,6 +161,24 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
                 mc.mouseHandler.grabMouse();
             }
         }
+    }
+
+    private void updateOverlayMouse(Minecraft mc, boolean capture) {
+        if (mc == null || mc.mouseHandler == null) {
+            overlayMouseCaptured = false;
+            return;
+        }
+        boolean inWorld = mc.level != null && mc.gui.screen() == null && mc.gui.overlay() == null;
+        boolean captured = capture && inWorld && !marrowScreenOpen;
+        if (mc.isWindowActive()) {
+            if (captured && mc.mouseHandler.isMouseGrabbed()) {
+                mc.mouseHandler.releaseMouse();
+            } else if (!captured && overlayMouseCaptured && inWorld && !marrowScreenOpen) {
+                mc.mouseHandler.grabMouse();
+            }
+        }
+        overlayMouseCaptured = captured;
+        runtime.hostFrame().putInt(HostAbi.HF_CURSOR_GRABBED, mc.mouseHandler.isMouseGrabbed() ? 1 : 0);
     }
 
     private void syncScreenOpenFlag(Minecraft mc) {
@@ -529,6 +549,8 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
             }
         }
         ad.syncScreenOpenFlag(mc);
+        ad.runtime.hostFrame().putLong(
+            HostAbi.HF_LOCAL_PLAYER_ENTITY, mc.player == null ? 0L : Integer.toUnsignedLong(mc.player.getId()));
         ad.runtime.onClientTick(mc, HostAbi.MC_26_4_1);
     }
 
@@ -584,12 +606,19 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
 
     public static void onGuiExtract(Gui gui, boolean renderLevel, boolean resourcesLoaded) {
         Mc264Adapter ad = active;
-        if (ad != null && renderLevel && resourcesLoaded && !gui.hud.isHidden()) {
-            Minecraft mc = ad.client;
+        if (ad == null) {
+            return;
+        }
+        Minecraft mc = ad.client;
+        int out = 0;
+        if (renderLevel && resourcesLoaded && !gui.hud.isHidden()) {
             float pt = (mc != null && mc.getDeltaTracker() != null)
                 ? mc.getDeltaTracker().getGameTimeDeltaPartialTick(false)
                 : 0.0f;
-            ad.runtime.onHud2d(gui, pt, HostAbi.MC_26_4_1);
+            out = ad.runtime.onHud2d(gui, pt, HostAbi.MC_26_4_1);
+        }
+        if (out >= 0) {
+            ad.updateOverlayMouse(mc, (out & HostAbi.OUT_UNGRAB_CURSOR) != 0);
         }
     }
 
@@ -613,7 +642,8 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         int out = ad.runtime.dispatchIfActive(HostAbi.HOOK_INPUT);
         ad.runtime.syncClientOutputs(out);
         ad.runtime.drainClientCommands();
-        return (out & HostAbi.OUT_CANCEL_EVENT) != 0;
+        return (out & HostAbi.OUT_CANCEL_EVENT) != 0
+            || (ad.overlayMouseCaptured && wireKey == InputDpiNormalizer.KEY_ESCAPE);
     }
 
     // Minecraft 26.4.1 reports SDL scancodes. The Marrow input ABI uses GLFW key codes.
@@ -711,8 +741,15 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
             case InputConstants.MOUSE_BUTTON_MIDDLE -> 2;
             default -> info.button() - 1;
         };
+        if (button < 0 || button >= Integer.SIZE) {
+            return false;
+        }
+        int buttonMask = 1 << button;
+        ad.mouseButtons = action == InputConstants.RELEASE
+            ? ad.mouseButtons & ~buttonMask : ad.mouseButtons | buttonMask;
+        ad.runtime.hostFrame().putInt(HostAbi.HF_MOUSE_BUTTONS, ad.mouseButtons);
         ad.runtime.pushClientEvent(HostAbi.EV_MOUSE_BTN, marrowModifiers(info.modifiers()), button, action, 0);
-        return false;
+        return ad.overlayMouseCaptured;
     }
 
     public static boolean onMouseScroll(long window, double dx, double dy) {
@@ -722,7 +759,7 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         }
         ad.runtime.pushClientEvent(
             HostAbi.EV_SCROLL, 0, Float.floatToRawIntBits((float) dx), Float.floatToRawIntBits((float) dy), 0);
-        return false;
+        return ad.overlayMouseCaptured;
     }
 
     public static void onMouseMove(long window, double x, double y, double dx, double dy) {

@@ -8049,6 +8049,9 @@ priv fn rt_dispatch_inner(frame_addr: u64, hook_bit: u64) -> u32 needs {
             let ctx_cur: ui.UiContext = std.hot.box_take<ui.UiContext>(uh)
             if !hud_hidden {
                 rt_inv_draw_core_carried(mut ctx_cur, core)
+                if core.mc_version == wire.MC_26_4_1 && ui.want_capture_mouse(ctx_cur) {
+                    out_flags = (out_flags & (~wire.OUT_GRAB_CURSOR)) | wire.OUT_UNGRAB_CURSOR
+                }
             }
             let right_excl_x: i32 = if hud_hidden || (ctx_cur.nodes.len() == 0u64 && !ui.has_pending_draws(ctx_cur)) {
                 0i32
