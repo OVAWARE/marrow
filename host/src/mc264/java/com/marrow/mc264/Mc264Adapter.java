@@ -502,6 +502,9 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         }
         ad.client = mc;
         ad.runtime.setClientInstance(mc);
+        if (ad.runtime.backend().isBound()) {
+            ad.runtime.init();
+        }
     }
 
     public static void onClientTick(Minecraft mc) {
@@ -517,6 +520,8 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         if (win != null) {
             int w = win.getWidth();
             int h = win.getHeight();
+            ad.runtime.inputNormalizer().updateGlfwViewport(
+                w, h, win.getScreenWidth(), win.getScreenHeight(), win.getGuiScale());
             if (w != ad.lastFbWidth || h != ad.lastFbHeight) {
                 ad.lastFbWidth = w;
                 ad.lastFbHeight = h;
@@ -577,9 +582,9 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         }
     }
 
-    public static void onGuiExtract(Gui gui, boolean renderLevel, boolean hideGui) {
+    public static void onGuiExtract(Gui gui, boolean renderLevel, boolean resourcesLoaded) {
         Mc264Adapter ad = active;
-        if (ad != null && !hideGui) {
+        if (ad != null && renderLevel && resourcesLoaded && !gui.hud.isHidden()) {
             Minecraft mc = ad.client;
             float pt = (mc != null && mc.getDeltaTracker() != null)
                 ? mc.getDeltaTracker().getGameTimeDeltaPartialTick(false)
@@ -593,17 +598,97 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         if (ad == null || event == null) {
             return false;
         }
-        int wireKey = event.isEscape() ? InputDpiNormalizer.KEY_ESCAPE : event.key();
+        int wireKey = marrowKey(event.key());
+        if (wireKey < 0) {
+            return false;
+        }
+        InputDpiNormalizer input = ad.runtime.inputNormalizer();
+        input.setKeyModsMask(marrowModifiers(event.modifiers()));
         int wireAction = action == InputConstants.REPEAT
             ? InputDpiNormalizer.KEY_ACTION_REPEAT
             : (action == InputConstants.PRESS
                 ? InputDpiNormalizer.KEY_ACTION_PRESS
                 : InputDpiNormalizer.KEY_ACTION_RELEASE);
-        ad.runtime.pushClientEvent(HostAbi.EV_KEY, event.modifiers(), wireKey, wireAction, event.keycode());
+        ad.runtime.pushClientEvent(HostAbi.EV_KEY, input.getKeyModsMask(), wireKey, wireAction, event.key());
         int out = ad.runtime.dispatchIfActive(HostAbi.HOOK_INPUT);
         ad.runtime.syncClientOutputs(out);
         ad.runtime.drainClientCommands();
         return (out & HostAbi.OUT_CANCEL_EVENT) != 0;
+    }
+
+    // Minecraft 26.4.1 reports SDL scancodes. The Marrow input ABI uses GLFW key codes.
+    private static int marrowKey(int scancode) {
+        if (scancode >= InputConstants.KEY_A && scancode <= InputConstants.KEY_Z) {
+            return 'A' + scancode - InputConstants.KEY_A;
+        }
+        if (scancode >= InputConstants.KEY_1 && scancode <= InputConstants.KEY_9) {
+            return '1' + scancode - InputConstants.KEY_1;
+        }
+        if (scancode >= InputConstants.KEY_F1 && scancode <= InputConstants.KEY_F12) {
+            return 290 + scancode - InputConstants.KEY_F1;
+        }
+        if (scancode >= InputConstants.KEY_F13 && scancode <= InputConstants.KEY_F24) {
+            return 302 + scancode - InputConstants.KEY_F13;
+        }
+        if (scancode >= InputConstants.KEY_NUMPAD1 && scancode <= InputConstants.KEY_NUMPAD9) {
+            return 321 + scancode - InputConstants.KEY_NUMPAD1;
+        }
+        return switch (scancode) {
+            case InputConstants.KEY_0 -> '0';
+            case InputConstants.KEY_SPACE -> ' ';
+            case InputConstants.KEY_APOSTROPHE -> 39;
+            case InputConstants.KEY_COMMA -> ',';
+            case InputConstants.KEY_MINUS -> '-';
+            case InputConstants.KEY_PERIOD -> '.';
+            case InputConstants.KEY_SLASH -> '/';
+            case InputConstants.KEY_SEMICOLON -> ';';
+            case InputConstants.KEY_EQUALS -> '=';
+            case InputConstants.KEY_LBRACKET -> '[';
+            case InputConstants.KEY_BACKSLASH -> 92;
+            case InputConstants.KEY_RBRACKET -> ']';
+            case InputConstants.KEY_GRAVE -> 96;
+            case InputConstants.KEY_ESCAPE -> InputDpiNormalizer.KEY_ESCAPE;
+            case InputConstants.KEY_RETURN -> 257;
+            case InputConstants.KEY_TAB -> 258;
+            case InputConstants.KEY_BACKSPACE -> 259;
+            case InputConstants.KEY_INSERT -> 260;
+            case InputConstants.KEY_DELETE -> 261;
+            case InputConstants.KEY_RIGHT -> 262;
+            case InputConstants.KEY_LEFT -> 263;
+            case InputConstants.KEY_DOWN -> 264;
+            case InputConstants.KEY_UP -> 265;
+            case InputConstants.KEY_PAGEUP -> 266;
+            case InputConstants.KEY_PAGEDOWN -> 267;
+            case InputConstants.KEY_HOME -> 268;
+            case InputConstants.KEY_END -> 269;
+            case InputConstants.KEY_CAPSLOCK -> 280;
+            case InputConstants.KEY_SCROLLLOCK -> 281;
+            case InputConstants.KEY_NUMLOCK -> 282;
+            case InputConstants.KEY_PRINTSCREEN -> 283;
+            case InputConstants.KEY_PAUSE -> 284;
+            case InputConstants.KEY_NUMPAD0 -> 320;
+            case InputConstants.KEY_ADD -> 334;
+            case InputConstants.KEY_MULTIPLY -> 332;
+            case InputConstants.KEY_NUMPADENTER -> 335;
+            case InputConstants.KEY_NUMPADEQUALS -> 336;
+            case InputConstants.KEY_LSHIFT -> 340;
+            case InputConstants.KEY_LCONTROL -> 341;
+            case InputConstants.KEY_LALT -> 342;
+            case InputConstants.KEY_LGUI -> 343;
+            case InputConstants.KEY_RSHIFT -> 344;
+            case InputConstants.KEY_RCONTROL -> 345;
+            case InputConstants.KEY_RALT -> 346;
+            case InputConstants.KEY_RGUI -> 347;
+            default -> -1;
+        };
+    }
+
+    private static int marrowModifiers(int mods) {
+        return InputDpiNormalizer.packKeyMods(
+            (mods & InputConstants.MOD_SHIFT) != 0,
+            (mods & InputConstants.MOD_CONTROL) != 0,
+            (mods & InputConstants.MOD_ALT) != 0,
+            (mods & InputConstants.MOD_SUPER) != 0);
     }
 
     public static boolean onCharTyped(long window, CharacterEvent event) {
@@ -620,7 +705,13 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         if (ad == null || info == null) {
             return false;
         }
-        ad.runtime.pushClientEvent(HostAbi.EV_MOUSE_BTN, info.modifiers(), info.button(), action, 0);
+        int button = switch (info.button()) {
+            case InputConstants.MOUSE_BUTTON_LEFT -> 0;
+            case InputConstants.MOUSE_BUTTON_RIGHT -> 1;
+            case InputConstants.MOUSE_BUTTON_MIDDLE -> 2;
+            default -> info.button() - 1;
+        };
+        ad.runtime.pushClientEvent(HostAbi.EV_MOUSE_BTN, marrowModifiers(info.modifiers()), button, action, 0);
         return false;
     }
 
@@ -639,11 +730,7 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
         if (ad == null) {
             return;
         }
-        com.marrow.hostcore.OffHeapRegion frame = ad.runtime.hostFrame();
-        if (frame != null) {
-            frame.putFloat(HostAbi.HF_MOUSE_X, (float) x);
-            frame.putFloat(HostAbi.HF_MOUSE_Y, (float) y);
-        }
+        ad.runtime.inputNormalizer().updateGlfwMouse(x, y);
     }
 
     public static void onServerLoadLevel(MinecraftServer srv) {

@@ -1871,11 +1871,11 @@ pub struct VesselTerrainPipeline {
     /// True once `scheduler` has issued `std.u64.MAX` and new edits must fail until reset.
     priv gen_exhausted: bool,
     /// Mirror of `scheduler`'s last camera section X coordinate for `rebuild_and_upload_mmdl2_budgeted`.
-    priv cam_sx: i32,
+    pub cam_sx: i32,
     /// Mirror of `scheduler`'s last camera section Y coordinate for `rebuild_and_upload_mmdl2_budgeted`.
-    priv cam_sy: i32,
+    pub cam_sy: i32,
     /// Mirror of `scheduler`'s last camera section Z coordinate for `rebuild_and_upload_mmdl2_budgeted`.
-    priv cam_sz: i32,
+    pub cam_sz: i32,
     /// Cached link-time uniform locations for `shader_program`.
     priv locs: VtpUniformLocs,
     /// Cached link-time uniform locations for `solid_shader_program`.

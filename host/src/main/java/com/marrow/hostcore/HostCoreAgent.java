@@ -675,6 +675,8 @@ public final class HostCoreAgent {
 
             if (mcVersion == HostAbi.MC_26_4_1) {
                 final boolean ded = server;
+                // Load the hook table before the transformer can intercept its class definition.
+                final java.util.Set<String> targets264 = Mc264Hooks.targetClasses(ded);
                 final HostDiagRing diag264 = runtime.diagnostics();
                 final ClassFileTransformer tx264 = new ClassFileTransformer() {
                     @Override
@@ -685,7 +687,7 @@ public final class HostCoreAgent {
                         java.security.ProtectionDomain pd,
                         byte[] classfileBuffer
                     ) {
-                        if (className == null || classfileBuffer == null || !Mc264Hooks.isTargetClass(className, ded)) {
+                        if (className == null || classfileBuffer == null || !targets264.contains(className)) {
                             return null;
                         }
                         try {
@@ -701,6 +703,11 @@ public final class HostCoreAgent {
                         }
                     }
                 };
+                adapterTransformer = tx264;
+                inst.addTransformer(tx264, false);
+                registeredAdapterTx = tx264;
+                inst.addTransformer(transformer, false);
+                registeredCoreTx = transformer;
                 Object ad264 = null;
                 try {
                     Class<?> adCls = Class.forName(
@@ -735,16 +742,12 @@ public final class HostCoreAgent {
                         throw new IllegalStateException("Failed to register MetalBackendAgent on macOS", e);
                     }
                 }
-                adapterTransformer = tx264;
-                inst.addTransformer(tx264, false);
-                registeredAdapterTx = tx264;
-                inst.addTransformer(transformer, false);
-                registeredCoreTx = transformer;
+                runtime.installIntoBridge();
                 adapter = ad264;
                 diag264.info(
                     "MC264_PLAN_READY",
                     "Registered 26.4.1 ClassFileHooker plan: classes="
-                        + Mc264Hooks.targetClasses(ded).size() + " server=" + ded
+                        + targets264.size() + " server=" + ded
                 );
             } else {
                 inst.addTransformer(transformer, false);

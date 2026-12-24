@@ -202,7 +202,7 @@ if [ -n "${MARROW_MC264_CP:-}" ]; then
     MC264_SRC=()
     find "$SRC_DIR/mc264/java" -name '*.java' | sort > "$SRC_LIST_TMP"
     while IFS= read -r f; do MC264_SRC+=("$f"); done < "$SRC_LIST_TMP"
-    "$JAVAC" --release 25 -Xlint:all,-classfile -Werror -cp "$BRIDGE_JAR:$AGENT_CLASSES:$MARROW_MC264_CP" -d "$AGENT_CLASSES" "${MC264_SRC[@]}"
+    "$JAVAC" --release 25 -Xlint:all,-classfile,-path -Werror -cp "$BRIDGE_JAR:$AGENT_CLASSES:$MARROW_MC264_CP" -d "$AGENT_CLASSES" "${MC264_SRC[@]}"
     echo "[build-core] compiled com.marrow.mc264 (${#MC264_SRC[@]} files)"
 fi
 
